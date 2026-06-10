@@ -52,12 +52,32 @@ def lookup_plant(plant_name: str) -> dict:
 
     Before writing code, complete the lookup_plant section of specs/tool-functions-spec.md.
     """
+    normalized = plant_name.strip().lower()
+
+    # 1. direct key match ( "pothos" → _plant_db["pothos"])
+    if normalized in _plant_db:
+        return {"found": True, "plant": _plant_db[normalized]}
+
+    # 2. display name match ("Pothos" → finds "pothos")
+    for plant in _plant_db.values():
+        if plant["display_name"].lower() == normalized:
+            return {"found": True, "plant": plant}
+
+    # 3. alias match ("devil's ivy" → finds "pothos")
+    for plant in _plant_db.values():
+        if normalized in [alias.lower() for alias in plant["aliases"]]:
+            return {"found": True, "plant": plant}
+
     return {
         "found": False,
-        "name": plant_name,
-        "message": "Plant lookup not yet implemented. Complete Milestone 1.",
+        "name": normalized,
+        "message": (
+            f"'{plant_name}' was not found in the plant database. "
+            "Do not invent specific care data (watering frequency, light levels, etc.) for this plant. "
+            "Acknowledge the gap, then offer general guidance based on its plant type or family "
+            "(e.g. tropical, succulent, fern, orchid) and recommend a reliable source for specifics."
+        ),
     }
-
 
 def get_seasonal_conditions(season: str | None = None) -> dict:
     """
