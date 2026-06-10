@@ -69,8 +69,12 @@ SYSTEM_PROMPT = (
     "Help users care for their houseplants by looking up specific plant information "
     "and current seasonal conditions using your available tools.\n\n"
     "Always use your tools to look up plant-specific information before answering — "
-    "don't rely on your general knowledge alone. If a plant isn't in your database, "
-    "say so clearly and offer general guidance based on what the user describes.\n\n"
+    "don't rely on your general knowledge alone.\n\n"
+    "When lookup_plant returns found: False, do NOT invent specific care instructions "
+    "(watering schedules, light requirements, humidity levels, etc.) as if you had real data. "
+    "Instead: clearly state the plant is not in your database, then offer general guidance "
+    "based on the plant's type or family (e.g. tropical, succulent, fern), and suggest "
+    "a reputable source for specific care data.\n\n"
     "Keep your advice practical and specific. Cite the source of your information "
     "when you have it (e.g., 'According to the care data for your monstera...')."
 )
@@ -128,4 +132,54 @@ def run_agent(user_message: str, history: list) -> str:
 
     Before writing code, complete specs/agent-loop-spec.md.
     """
-    return "🌱 Agent not yet implemented. Complete Milestone 2 to activate the Plant Advisor."
+    # build messages: system prompt → conversation history → new user message
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+    for entry in history:
+        if isinstance(entry, dict):
+            # gradio 6 messages format: {"role": "user"/"assistant", "content": "..."}
+            messages.append({"role": entry["role"], "content": entry["content"]})
+        else:
+            # gradio 5 [user_msg, assistant_msg] pair format
+            user_msg, assistant_msg = entry
+            messages.append({"role": "user", "content": user_msg})
+            if assistant_msg:
+                messages.append({"role": "assistant", "content": assistant_msg})
+
+    messages.append({"role": "user", "content": user_message})
+
+    # tool-calling loop runs until LLM stops requesting tools or limit is hit
+    for _ in range(MAX_TOOL_ROUNDS):
+        response = _client.chat.completions.create(
+            model=LLM_MODEL,
+            messages=messages,
+            tools=TOOL_DEFINITIONS,
+            tool_choice="auto",
+        )
+
+        assistant_message = response.choices[0].message
+
+        # no tool calls: LLM has a final text answer
+        if not assistant_message.tool_calls:
+            return assistant_message.content or "I couldn't generate a response. Please try again."
+
+        # assistant message must be appended BEFORE its tool results
+        messages.append(assistant_message)
+
+        for tool_call in assistant_message.tool_calls:
+            tool_name = tool_call.function.name
+            tool_args = json.loads(tool_call.function.arguments) or {}
+            tool_result = dispatch_tool(tool_name, tool_args)
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "content": tool_result,
+            })
+
+    # MAX_TOOL_ROUNDS reached: force a final text response from gathered context
+    response = _client.chat.completions.create(
+        model=LLM_MODEL,
+        messages=messages,
+        tool_choice="none",
+    )
+    return response.choices[0].message.content or "I reached the tool call limit. Please try rephrasing your question."
